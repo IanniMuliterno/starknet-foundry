@@ -289,6 +289,38 @@ pub fn cache_file_path_from_fork_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use starknet_api::core::PatriciaKey;
+    use starknet_api::hash::StarkHash;
+
+    fn storage_key(value: u128) -> StorageKey {
+        StorageKey(PatriciaKey::try_from(StarkHash::from(value)).unwrap())
+    }
+
+    #[test]
+    fn parses_large_storage_values_from_cache_file() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cache_dir = Utf8Path::from_path(temp.path()).unwrap();
+        let url = Url::parse("http://localhost:5050/rpc").unwrap();
+        let block_number = BlockNumber(123);
+        let contract_address = ContractAddress::from(1_u128);
+        // Values that do not fit in 64-bit or 128-bit integers.
+        let cases = [
+            (storage_key(1), Felt::from(2).pow(64_u128)),
+            (storage_key(2), Felt::from(2).pow(128_u128)),
+            (storage_key(3), Felt::MAX),
+        ];
+
+        let mut cache = ForkCache::load_or_new(&url, block_number, cache_dir).unwrap();
+        for (key, value) in &cases {
+            cache.cache_get_storage_at(contract_address, *key, *value);
+        }
+        drop(cache);
+
+        let cache = ForkCache::load_or_new(&url, block_number, cache_dir).unwrap();
+        for (key, value) in &cases {
+            assert_eq!(cache.get_storage_at(&contract_address, key), Some(*value));
+        }
+    }
 
     #[test]
     fn cache_file_path_ignores_query_and_fragment() {
